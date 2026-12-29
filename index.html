@@ -75,6 +75,9 @@
   .payment-section { margin-top: 40px; border-top: 1px solid var(--rule); padding-top: 36px; }
   .payment-title { font-family: var(--font-condensed); font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--mid); margin-bottom: 20px; }
   .fee-display { background: var(--ink); color: #fff; padding: 20px 24px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; border-radius: 2px; }
+  .feedback-option { display: flex; gap: 12px; align-items: flex-start; border: 1px solid rgba(10,10,10,0.2); background: #fff; padding: 16px 18px; margin-bottom: 20px; border-radius: 2px; font-size: 14px; line-height: 1.6; cursor: pointer; }
+  .feedback-option input { margin-top: 5px; flex-shrink: 0; }
+  .feedback-note { display: block; font-size: 13px; color: var(--mid); }
   .fee-label { font-family: var(--font-condensed); font-size: 13px; font-weight: 400; letter-spacing: 0.08em; }
   .fee-amount { font-family: var(--font-display); font-size: 32px; font-weight: 700; }
   #card-element { background: #fff; border: 1px solid rgba(10,10,10,0.2); padding: 14px 16px; border-radius: 2px; margin-bottom: 8px; transition: border-color 0.2s; }
@@ -267,9 +270,13 @@
         </div>
         <div class="payment-section">
           <div class="payment-title">Submission Fee</div>
+          <label class="feedback-option" for="feedback">
+            <input type="checkbox" id="feedback" name="feedback" value="Yes" disabled>
+            <span><strong>Add written feedback (optional)</strong><span id="feedback-detail"> Select a format above to see the price.</span><span class="feedback-note">Feedback has no effect on judging. Every play is considered the same way with or without it.</span></span>
+          </label>
           <div class="fee-display">
-            <span class="fee-label">One-time submission fee</span>
-            <span class="fee-amount">$10</span>
+            <span class="fee-label" id="fee-label">One-time submission fee</span>
+            <span class="fee-amount" id="fee-amount">$10</span>
           </div>
           <div class="form-group">
             <label>Card Details</label>
@@ -305,6 +312,12 @@
       <div class="info-block">
         <h4>The Submission Fee</h4>
         <p>The $10 fee helps sustain the award and fund prizes. It is non-refundable. Payments are processed securely by Stripe.</p>
+      </div>
+      <div class="info-block">
+        <h4>Optional Feedback</h4>
+        <p>You can add written notes from one of our readers when you submit. This is in addition to the $10 submission fee.</p>
+        <p>10-minute plays: $10 for about a third of a page.<br>One-acts and solo shows: $20 for about half a page.<br>Full-lengths: $35 for one to two pages.</p>
+        <p>Feedback is entirely optional and has no effect on judging.</p>
       </div>
     </div>
   </div>
@@ -454,6 +467,35 @@ function handleFile(input) {
     display.style.display = 'block';
   }
 }
+// Keep these prices in step with FEEDBACK_CENTS in netlify/functions/create-payment-intent.js
+const FEEDBACK = {
+  '10-Minute Play': { price: 10, notes: 'about a third of a page' },
+  'One-Act': { price: 20, notes: 'about half a page' },
+  'Solo Show': { price: 20, notes: 'about half a page' },
+  'Full-Length': { price: 35, notes: 'one to two pages' }
+};
+function feedbackChoice() {
+  const option = FEEDBACK[document.getElementById('play-format').value];
+  return option && document.getElementById('feedback').checked ? option : null;
+}
+function totalPrice() { const f = feedbackChoice(); return 10 + (f ? f.price : 0); }
+function payLabel() { return 'Pay $' + totalPrice() + ' & Submit Script'; }
+function updateFee() {
+  const format = document.getElementById('play-format').value;
+  const option = FEEDBACK[format];
+  const box = document.getElementById('feedback');
+  box.disabled = !option;
+  if (!option) box.checked = false;
+  document.getElementById('feedback-detail').textContent = option
+    ? ' $' + option.price + ' for ' + option.notes + ' of notes.'
+    : (format ? ' Not available for this format.' : ' Select a format above to see the price.');
+  document.getElementById('fee-label').textContent = feedbackChoice() ? 'Submission fee plus feedback' : 'One-time submission fee';
+  document.getElementById('fee-amount').textContent = '$' + totalPrice();
+  document.getElementById('btn-text').textContent = payLabel();
+}
+document.getElementById('play-format').addEventListener('change', updateFee);
+document.getElementById('feedback').addEventListener('change', updateFee);
+updateFee();
 const STRIPE_KEY = 'pk_live_51TFgqN8x797bGqnu8ZKiJlH7XXfRGVbiEqp4b01z0zpxkpoTWQHNHmcs8mdBf763gHnvJVDR8zVqejWDnxRNr4pn00YKs4qE1g';
 let stripe, card;
 function initStripe() {
@@ -483,15 +525,16 @@ document.getElementById('submission-form').addEventListener('submit', async func
   });
   if (!valid) { document.getElementById('card-errors').textContent = 'Please fill in all required fields.'; return; }
   if (!stripe || !card) { document.getElementById('card-errors').textContent = 'Payment not configured. Please add your Stripe key.'; return; }
+  const feedback = feedbackChoice();
   btn.disabled = true; btnText.textContent = 'Processing...';
   try {
     const { paymentMethod, error } = await stripe.createPaymentMethod({ type: 'card', card: card, billing_details: { name: document.getElementById('first-name').value + ' ' + document.getElementById('last-name').value, email: document.getElementById('email').value } });
-    if (error) { document.getElementById('card-errors').textContent = error.message; btn.disabled = false; btnText.textContent = 'Pay $10 & Submit Script'; return; }
+    if (error) { document.getElementById('card-errors').textContent = error.message; btn.disabled = false; btnText.textContent = payLabel(); return; }
     const name = document.getElementById('first-name').value + ' ' + document.getElementById('last-name').value;
     const email = document.getElementById('email').value;
-    const response = await fetch('/.netlify/functions/create-payment-intent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentMethodId: paymentMethod.id, name, email }) });
+    const response = await fetch('/.netlify/functions/create-payment-intent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentMethodId: paymentMethod.id, name, email, feedback: !!feedback, format: document.getElementById('play-format').value }) });
     const result = await response.json();
-    if (result.error) { document.getElementById('card-errors').textContent = result.error; btn.disabled = false; btnText.textContent = 'Pay $10 & Submit Script'; return; }
+    if (result.error) { document.getElementById('card-errors').textContent = result.error; btn.disabled = false; btnText.textContent = payLabel(); return; }
     const formData = new FormData();
     formData.append('form-name', 'script-submission');
     formData.append('first-name', document.getElementById('first-name').value);
@@ -502,6 +545,7 @@ document.getElementById('submission-form').addEventListener('submit', async func
     formData.append('play-format', document.getElementById('play-format').value);
     formData.append('play-length', document.getElementById('play-length').value);
     formData.append('synopsis', document.getElementById('synopsis').value);
+    formData.append('feedback', feedback ? 'Yes ($' + feedback.price + ')' : 'No');
     const scriptFile = document.getElementById('script-file').files[0];
     if (scriptFile) formData.append('script', scriptFile);
     await fetch('/', { method: 'POST', body: formData });
@@ -509,7 +553,7 @@ document.getElementById('submission-form').addEventListener('submit', async func
     document.getElementById('submit-success').classList.add('visible');
   } catch(err) {
     document.getElementById('card-errors').textContent = 'Something went wrong. Please try again.';
-    btn.disabled = false; btnText.textContent = 'Pay $10 & Submit Script';
+    btn.disabled = false; btnText.textContent = payLabel();
   }
 });
 </script>
